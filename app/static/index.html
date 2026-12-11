@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f3e8">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/desk.css">
+  <script src="/assets/desk.js" defer></script>
+  <title>Coffee packing desk</title>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="bean" aria-hidden="true"></span>
+      <h1>Coffee packing desk</h1>
+    </header>
+    <div class="layout">
+      <section class="ticket" aria-labelledby="new-title">
+        <h2 id="new-title">New order</h2>
+        <form>
+          <label for="roast">Roast</label>
+          <select id="roast"><option value="light">Light roast</option><option value="medium" selected>Medium roast</option><option value="dark">Dark roast</option></select>
+          <label for="bags">Bags per order</label>
+          <input id="bags" type="number" min="1" max="20" step="1" value="1" required>
+          <button type="submit" value="1">Submit order</button>
+          <button class="secondary" type="submit" value="5">Submit 5 orders</button>
+        </form>
+        <p id="feedback" role="status">Ready for an order.</p>
+      </section>
+      <section class="queue" aria-labelledby="queue-title">
+        <h2 id="queue-title">Order activity</h2>
+        <p class="sub">Live status for orders placed in this browser.</p>
+        <p id="network" role="status"></p>
+        <p id="empty">Your orders will appear here.</p>
+        <ul id="jobs"></ul>
+      </section>
+    </div>
+  </main>
+  <template id="row"><li>
+    <div class="row-head"><strong class="item"></strong><span class="status"></span></div>
+    <code class="id"></code><span class="detail"></span>
+  </li></template>
+</body>
+</html>
