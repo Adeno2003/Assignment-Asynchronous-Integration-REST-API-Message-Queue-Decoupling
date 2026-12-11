@@ -1,12 +1,12 @@
-# Coffee packing desk
+# Coffee Packing Desk
 
-Place a coffee order and get a tracking ID immediately. A separate worker takes four seconds to pack each order. The browser shows the order moving from **queued** to **processing** to **completed**, then displays the packing slip. The API can accept more orders while the worker is offline.
+When I order two bags of coffee, I want to know right away that the shop got my order. This project gives me a tracking number as soon as the order is saved. A separate worker takes about four seconds to pack the coffee. While it works, the desk can take the next order.
 
-[Recording guide and Canvas submission template](docs/recording-guide.md) · [AI prompt log](docs/ai-prompt-log.md) · [Automated QA checks](qa/verify.py)
+[My video script and Canvas template](docs/recording-guide.md) · [Prompt log](docs/ai-prompt-log.md) · [Test code](qa/verify.py)
 
 ## Run the project
 
-Install Git and Docker Desktop with Docker Compose. Start Docker Desktop, then run these commands in PowerShell, Terminal or Bash.
+Start Docker Desktop. With Git and Docker Compose installed, run these commands in PowerShell or a terminal.
 
 ```sh
 git clone https://github.com/Adeno2003/Assignment-Asynchronous-Integration-REST-API-Message-Queue-Decoupling.git
@@ -15,11 +15,13 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Open **http://localhost:8000**. Choose a roast and 1–20 bags, then click **Submit order**. The form shows the HTTP response code and time. **Submit 5 orders** creates a burst. To watch messages move between services, run `docker compose logs -f api worker`. Press Ctrl+C to leave the log view. [Interactive API docs](http://localhost:8000/docs)
+Open **http://localhost:8000**, pick a roast and a number of bags, and click **Submit order**. Try **Submit 5 orders** to see a line form. I watch the API and worker in a second terminal with `docker compose logs -f api worker`. Ctrl+C closes the log view. [API docs](http://localhost:8000/docs)
 
-To start the services separately, run `docker compose up -d redis`, then `docker compose up --build -d api worker`. To stop the demo, run `docker compose down`. The named Redis volume keeps the queue, job records and slips for the next run.
+To start one part at a time, use `docker compose up -d redis` and then `docker compose up --build -d api worker`. When I’m done, I use `docker compose down`. Docker keeps the orders and slips in a named volume for the next run.
 
 ### Submit and poll from PowerShell
+
+This example orders two bags of medium roast. It prints the number the server sends back, then checks the same order every half second until it finishes or fails.
 
 ```powershell
 $body = @{ roast = "medium"; bags = 2 } | ConvertTo-Json
@@ -35,18 +37,18 @@ do {
 } while ($true)
 ```
 
-On macOS or Linux, submit with the first command below. Copy the `Location` path from the response into the GET command and run the GET again after four seconds.
+On macOS or Linux, use the first command to place an order. Take the ID from the response and use it in the second command. Run that command again after a few seconds to see what changed.
 
 ```sh
 curl -i -H 'Content-Type: application/json' -d '{"roast":"medium","bags":2}' http://localhost:8000/api/jobs
 curl -i http://localhost:8000/api/jobs/REPLACE_WITH_RETURNED_ID
 ```
 
-| Request | Result |
+| What I do | What the answer means |
 | --- | --- |
-| `POST /api/jobs` | Accepts `roast` (light, medium or dark) and `bags` (integer 1–20). Returns **202**, a unique ID and a polling URL in both the body and the `Location` header. |
-| `GET /api/jobs/{id}` | Returns **200** with the current state. A completed job includes its packing slip. A failed job includes an error. |
-| Invalid input or unknown job | **422** for invalid fields or a malformed ID. **404** for a valid ID with no job record. A broker connection outage produces **503**. |
+| Send `POST /api/jobs` with a light, medium or dark roast and 1–20 bags | **202 Accepted** means Redis has saved my order. I get an ID and a status link in the response. The same link is in the `Location` header. |
+| Open `GET /api/jobs/{id}` | **200 OK** means the lookup worked. The status says **queued** (waiting), **processing** (packing), **completed** (slip ready), or **failed** (there’s an error to read). |
+| Enter a bad quantity or look up the wrong ID | **422** means the input or ID format is invalid. **404** means the ID looks valid but there’s no order with that ID. **503** means the app can’t reach Redis. |
 
 ## Architecture and data flow
 
@@ -61,65 +63,65 @@ flowchart TD
     Worker -->|"Isolate invalid or repeatedly failing work"| DLQ["Redis Stream: orders:dead"]
 ```
 
-1. The API validates the order. One Redis transaction saves the order and appends its ID to the stream. The API returns **202** once Redis confirms the transaction.
-2. One worker reads one message at a time through the `packers` consumer group. It marks the order as processing and simulates four seconds of packing. The browser polls every half-second.
-3. A Redis script verifies delivery ownership, saves one slip keyed by order ID, marks the job complete and sends `XACK` in one atomic operation. A duplicate delivery returns the original result.
-4. If the worker dies, its delivery stays pending. A replacement reclaims it after 6.5 seconds of inactivity. For a temporary packing error, the worker leaves the entry pending for retry, the Redis Streams equivalent of a negative acknowledgment. A third failure sends the entry to the dead-letter queue. A malformed message goes there immediately. Moving the failed entry and acknowledging its original delivery happen together.
+The API takes my order and does two things together in Redis. It saves the order details and puts the ID in the `orders` stream. That stream is the line of orders waiting for a worker. As soon as Redis confirms the save, the API sends back **202**. The packing happens in the background. This is what *asynchronous* means in my project.
 
-Redis runs as a separate service with append-only persistence, `appendfsync always` and a named Docker volume. The queue and status store share that Redis instance. Taking the worker down leaves the API available. Taking Redis down temporarily prevents new submissions. This local demo retains message history so it can be inspected during the recording.
+The worker takes one order at a time. When it finishes, Redis checks that the worker still owns the delivery. In one step it saves the packing slip, marks the order complete and records the worker’s acknowledgment (`XACK`). Each order ID gets one slip, even if Redis delivers the order again.
+
+If the worker stops halfway through, Redis keeps the delivery pending. After it has been idle for 6.5 seconds, a worker can pick it up again. A temporary packing error also leaves the order pending for another try. After three packing failures, the message goes to `orders:dead`. That’s the dead-letter queue, where I can look at failed messages. A message with invalid data goes there right away.
+
+Redis keeps the order history on disk using an append-only file, `appendfsync always`, and a Docker volume. If the worker stops, the API can keep accepting orders. If Redis itself is offline, the API returns **503** until it can save orders again.
 
 ## AI disclosure and audit
 
-ChatGPT (Codex) generated the initial draft, ran the crash experiment and implemented the corrections. The attached assignment contained the generation prompt. The student's exact follow-up was “do this assignment for me.” The [prompt appendix](docs/ai-prompt-log.md) includes the supplied sample prompt in full.
+I used ChatGPT (Codex) to generate the draft, test what happened when the worker stopped, and fix the code. My original request and the assignment prompt are in the [prompt log](docs/ai-prompt-log.md).
 
-| Check | Initial draft | Final implementation |
-| --- | --- | --- |
-| Real queue and immediate response | Used an external Redis Stream. The POST returned 202 after adding a message. The four-second delay ran in a separate process. | Kept the split. Combined the initial job record and publish in a Redis transaction to close the gap between the two writes. |
-| ACK and worker crash | The worker acknowledged successful work, but only read new messages with `>`. After a hard kill, the replacement left the interrupted order in `processing`. Five seconds later Redis still reported **one pending delivery**. | Added `XAUTOCLAIM` for idle deliveries. Repeated the kill and verified that all three affected orders completed, including two submitted while the worker was down. |
-| Duplicate delivery and bad data | Lacked a result keyed by order ID, a bounded retry path and a dead-letter queue. | Added one packing slip per order ID, atomic completion and ACK, delivery ownership checks, bounded retries and a dead-letter stream. |
-| Broker durability | Configured append-only writes and a persistent volume. | Retained those settings and tested a hard Redis restart. The queued job and an earlier packing slip survived. |
+The first draft already used a real queue. The four-second packing step ran in a separate worker. The problem showed up when that worker stopped after picking up an order. Five seconds after a replacement started, the order still said **processing**. Redis had the order, but the worker only asked for new ones.
 
-[Initial worker at the draft commit](https://github.com/Adeno2003/Assignment-Asynchronous-Integration-REST-API-Message-Queue-Decoupling/blob/378186f583131f4cdc4a4b5e1fe23c5bc1f43f91/app/worker.py) · [Final worker](app/worker.py) · [Final producer](app/api.py)
+The fix was to check for unfinished deliveries with `XAUTOCLAIM`. The final version also saves the order and queues its ID together, retries a temporary failure, and saves only one slip for each ID. In the repeat test, the interrupted order and the two orders placed while the worker was down all finished.
+
+[First worker](https://github.com/Adeno2003/Assignment-Asynchronous-Integration-REST-API-Message-Queue-Decoupling/blob/378186f583131f4cdc4a4b5e1fe23c5bc1f43f91/app/worker.py) · [Current worker](app/worker.py) · [Code that takes the orders](app/api.py)
 
 ## QA results
 
-The completed checks below ran against a real Redis 7.2.17 server with append-only writes, the FastAPI server and separate worker processes. Browser results came from Chrome for Testing. Timings are individual local measurements and will vary by machine.
+These results came from the project’s recorded test run with Redis 7.2.17, the API, a separate worker, and Chrome for Testing. The times below are from that run. The dashboard shows the time for each new order.
 
-| Check | Observed result |
+| Test | What happened |
 | --- | --- |
-| Immediate response and polling | **PASS.** POST returned 202 in **1.8 ms**. The same order moved through queued, processing and completed in **4.24 seconds**. |
-| Burst buffering | **PASS.** Five POSTs returned five unique IDs in **6.8 ms total**. Redis group lag fell from **5 → 4 → 3 → 2 → 1 → 0**. All five orders completed. |
-| Worker killed mid-order | **PASS.** One delivery was pending at the kill. Two more orders were accepted offline. The replacement reclaimed the original, completed all three and left **0 pending, 0 lag**. |
-| Network and log health | **PASS.** The dashboard generated **6 POST 202s** and **134 polling GET 200s**, completed six orders across a page reload and reported zero browser errors. API and worker logs showed publish, process and ACK events. |
-| Redelivery and poison messages | **PASS.** A repeated job ID kept the same single slip. A malformed stream entry moved to the DLQ. A temporary packing error recovered after one retry. A persistent error moved to the DLQ on its third failure. |
-| Durability and invalid requests | **PASS.** A hard Redis restart preserved an unprocessed order and an earlier slip. Invalid quantity returned 422, an unknown ID returned 404, and an unavailable status store returned 503. |
+| One order | The API answered in **1.8 ms**. The order went from queued to processing to completed in **4.24 seconds**. |
+| Five orders together | All five got different IDs in **6.8 ms total**. The line went from 5 waiting orders down to 0, and all five had slips. |
+| Stop the worker during packing | One order was in progress. Two more were accepted while the worker was down. After the restart, all three finished. Redis showed **0 pending** and **0 waiting**. |
+| Use the dashboard | The browser saw six **202** responses for new orders and 134 **200** responses for status checks. All six orders finished, including after a page refresh, with zero browser errors. The service logs showed the orders going in, getting picked up, and being acknowledged. |
+| Try a delivery twice or send bad data | A repeated order ID kept its original slip. Invalid data went to the dead-letter queue. One temporary failure recovered on retry, and a repeated packing error went to the dead-letter queue on the third failure. |
+| Restart Redis and check errors | A queued order and an earlier slip survived a hard Redis restart. A bad quantity returned **422**, an unknown ID returned **404**, and checking status while Redis was down returned **503**. |
 
 ### See the evidence live in Docker
 
-Start with the worker running. Click **Submit 5 orders** and run the first command while orders are packing. Group `lag` counts undelivered entries. `XPENDING` counts entries already delivered and awaiting ACK. Stream length includes message history, even after an ACK.
+Click **Submit 5 orders**. While they’re packing, run the following commands. In the first result, `lag` means orders the worker hasn’t picked up. In the second, **pending** means the worker picked up an order and Redis is waiting for confirmation. The full stream includes old orders too.
 
 ```sh
 docker compose exec -T redis redis-cli XINFO GROUPS orders
 docker compose exec -T redis redis-cli XPENDING orders packers
 ```
 
-For the crash test, wait for the burst to finish. Submit a fresh order. As soon as its status reads **processing**, run the first command below. Inspect the pending entry, submit **two more orders** in the dashboard, and only then run the restart command.
+For the crash test, let the five orders finish. Submit one fresh order. When it says **processing**, stop the worker and check what it left pending.
 
 ```sh
 docker compose kill -s SIGKILL worker
 docker compose exec -T redis redis-cli XPENDING orders packers
 ```
 
+Click **Submit order** twice while the worker is down. Keep the three IDs in view, then restart the worker.
+
 ```sh
 docker compose up -d worker
 docker compose logs -f worker
 ```
 
-Watch for `RECLAIM` and `ACK completed`. After all three jobs finish, press Ctrl+C and repeat the pending check. In the browser, open **F12 → Network → Fetch/XHR** to see the POST 202 and polling GET 200 responses.
+Look for `RECLAIM` when the worker picks up the interrupted order and `ACK completed` when it finishes. Press Ctrl+C to leave the log view and run the pending check again. To see the browser responses, open **F12 → Network → Fetch/XHR** before submitting an order.
 
 ### Re-run the automated suite
 
-The test runner starts its own Redis server, API and workers on unused local ports with temporary storage. Use Linux, macOS or WSL with Python 3.12 and `redis-server` 7.2 on PATH. Each test run starts fresh. The demo running under Docker uses a separate queue.
+The tests start a fresh API, Redis server and worker on local ports with temporary storage. On Linux, macOS or WSL, use Python 3.12 and have `redis-server` 7.2 on your PATH.
 
 ```sh
 python3 -m venv .venv
@@ -131,4 +133,4 @@ python -m playwright install chromium
 python qa/verify.py --browser
 ```
 
-A GitHub Actions smoke test also builds the Compose stack, submits a two-bag order through HTTP and checks its completed slip. [Docker smoke test definition](.github/workflows/compose.yml)
+GitHub also builds the Docker stack and checks that an order for two bags gets a packing slip. [Docker test](.github/workflows/compose.yml)
